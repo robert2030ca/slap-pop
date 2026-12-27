@@ -123,7 +123,7 @@ body {
 
 <div id="panel" hidden>
   <h2>Grown-up menu</h2>
-  <p>Full screen keeps little hands from leaving the game. On iPhone, use Guided Access for a full lock.</p>
+  <p>To stop swipes leaving the game, lock the phone to it: Guided Access on iPhone, App pinning on Android.</p>
   <button id="fsBtn" class="primary" type="button">Go full screen</button>
   <button id="soundBtn" type="button">Sound: on</button>
   <button id="closeBtn" type="button">Back to play</button>
@@ -301,10 +301,30 @@ body {
   function isUiTarget(t) { return t && t.closest && t.closest('#grown, #panel'); }
 
   function firstTouch() {
+    guardBack();
     if (started) return;
     started = true;
     hint.classList.add('gone');
     requestWakeLock();
+    lockRotation();
+  }
+
+  // Android's back swipe would close the game: keep a spare history step so back stays in the game.
+  // Browsers only honour a step added after a touch, so it is (re)added on the next touch.
+  let backGuarded = false;
+  function guardBack() {
+    if (backGuarded || window.self !== window.top) return;
+    try { history.pushState({ slapPop: true }, ''); backGuarded = true; } catch (e) {}
+  }
+  window.addEventListener('popstate', () => { backGuarded = false; guardBack(); });
+
+  // Stop the screen flipping when the phone is tilted. Works in the installed app on Android;
+  // other browsers refuse quietly.
+  function lockRotation() {
+    try {
+      const o = screen.orientation;
+      if (o && o.lock) o.lock(o.type.startsWith('portrait') ? 'portrait' : 'landscape').catch(() => {});
+    } catch (e) {}
   }
 
   function shapeAt(x, y, extra) {
@@ -734,6 +754,7 @@ body {
       } else {
         const el = document.documentElement;
         await (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+        lockRotation();
       }
     } catch (e) { fsBtn.textContent = 'Full screen not available here'; return; }
     closePanel();

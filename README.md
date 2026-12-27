@@ -14,7 +14,10 @@ It then opens from its own icon, full screen, and works without internet.
 ## For grown-ups
 
 - Press and hold the **HOLD** button in the top corner for 2 seconds to open the menu (sound on/off, full screen).
-- On iPhone, use **Guided Access** (Settings → Accessibility → Guided Access) to keep little hands from leaving the game.
+- The game ignores zoom, long-press and text selection. Android's back swipe stays in the game, and in the installed app on Android the screen won't rotate.
+- The phone's own swipes (home, notifications, screenshots) can only be stopped by the phone itself:
+  - **iPhone:** turn on **Guided Access** (Settings → Accessibility → Guided Access). In the game, triple-click the side button, then **Start**. Triple-click again and enter the passcode to leave.
+  - **Android:** turn on **App pinning** (Settings → Security, or search Settings for "pin"). Open the app switcher, tap the Slap Pop icon, then **Pin**. On Samsung, also turn off **Palm swipe to capture** (Settings → Advanced features → Motions and gestures).
 
 ## Files
 

@@ -1,6 +1,6 @@
 // Slap Pop offline support: keep the game's own files on the phone so it plays with no internet.
 // Bump VERSION whenever a file changes so phones pick up the new copy.
-const VERSION = 'slap-pop-v1';
+const VERSION = 'slap-pop-v2';
 const APP_FILES = [
   './',
   './index.html',
