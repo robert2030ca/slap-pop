@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Slap Pop</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="A baby game of giant smiling shapes: slap one and it turns into a new shape, or drag it around.">
+<meta name="theme-color" content="#121a33">
+<!-- Installable app: home-screen icon, full screen, works offline -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Slap Pop">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap">
+<style>
+/* Layout: one full-screen canvas holding two giant smiling shapes (stacked on a tall screen, side by side on a wide one).
+   A small hold-to-open grown-up button sits in the top corner. Single high-contrast night-nursery look by design:
+   babies see saturated colour on a dark ground best. */
+:root {
+  --ground: #121a33;
+  --ground-glow: #1f2b55;
+  --ink: #f4f1ff;
+  --muted: #9aa3d6;
+  --panel: #1a2448;
+  --accent: #ffd23f;
+  --display: "Baloo 2", "Arial Rounded MT Bold", "Trebuchet MS", system-ui, sans-serif;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--display);
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+#hint {
+  position: fixed;
+  left: 0; right: 0;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  text-align: center;
+  font-size: clamp(18px, 4.5vw, 26px);
+  font-weight: 800;
+  color: var(--muted);
+  pointer-events: none;
+  transition: opacity .8s ease;
+}
+#hint.gone { opacity: 0; }
+
+#grown {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
+  width: 46px; height: 46px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 800 11px/1 var(--display);
+  letter-spacing: .04em;
+  opacity: .55;
+  touch-action: none;
+}
+#grown svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+#grown span { position: relative; }
+#grown:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+#panel {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top, 0px));
+  right: calc(10px + env(safe-area-inset-right, 0px));
+  width: min(260px, calc(100vw - 32px));
+  background: var(--panel);
+  border-radius: 18px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.45);
+}
+#panel h2 { margin: 0; font-size: 18px; font-weight: 800; }
+#panel p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.35; }
+#panel button {
+  font: 800 16px/1 var(--display);
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 0;
+  background: var(--ground-glow);
+  color: var(--ink);
+  text-align: left;
+}
+#panel button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+#panel button.primary { background: var(--accent); color: var(--ground); }
+</style>
+</head>
+<body>
+
+<canvas id="c" aria-label="Big smiling shapes. Slap one to change it into a new shape, or drag it around."></canvas>
+<div id="hint">Slap or drag the shapes!</div>
+
+<button id="grown" type="button" aria-label="Grown-up menu: press and hold">
+  <svg viewBox="0 0 46 46" aria-hidden="true">
+    <circle cx="23" cy="23" r="20" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="3"></circle>
+    <circle id="holdRing" cx="23" cy="23" r="20" fill="none" stroke="#ffd23f" stroke-width="3" stroke-linecap="round" stroke-dasharray="125.7" stroke-dashoffset="125.7"></circle>
+  </svg>
+  <span>HOLD</span>
+</button>
+
+<div id="panel" hidden>
+  <h2>Grown-up menu</h2>
+  <p>Full screen keeps little hands from leaving the game. On iPhone, use Guided Access for a full lock.</p>
+  <button id="fsBtn" class="primary" type="button">Go full screen</button>
+  <button id="soundBtn" type="button">Sound: on</button>
+  <button id="closeBtn" type="button">Back to play</button>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Bright, saturated fills with a darker shade for depth.
+  const COLORS = [
+    { fill: '#ff5d5d', shade: '#c63b44' }, // tomato
+    { fill: '#ffd23f', shade: '#d9a514' }, // sunflower
+    { fill: '#4cc9ff', shade: '#2391c9' }, // sky
+    { fill: '#6be37a', shade: '#38a84c' }, // leaf
+    { fill: '#ff8ad8', shade: '#d257a8' }, // bubblegum
+    { fill: '#ff9b3d', shade: '#d06b14' }, // tangerine
+    { fill: '#b38cff', shade: '#7f5bd6' }, // grape
+  ];
+  const TYPES = ['circle', 'square', 'star', 'heart'];
+  const FACE_INK = '#1b1633';
+  const MORPH_MS = 360;
+  const MORPH_COOLDOWN = 380; // a whole hand landing = one change, not five
+
+  let W = 0, H = 0, DPR = 1;
+  let slots = [];
+  let shapes = [];
+  let ripples = [];
+  let lastTouch = { x: 0, y: 0 };
+  let lastActivity = performance.now();
+  let started = false;
+  let soundOn = true;
+
+  // ---------- Audio (synthesised, soft) ----------
+  let actx = null, master = null;
+  const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21]; // major pentatonic: nothing ever sounds wrong
+  const ROOT = 60;
+  const freq = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
+
+  function unlockAudio() {
+    try {
+      if (!actx) {
+        actx = new (window.AudioContext || window.webkitAudioContext)();
+        master = actx.createGain();
+        master.gain.value = 0.22; // gentle on little ears
+        master.connect(actx.destination);
+      }
+      if (actx.state === 'suspended') actx.resume();
+    } catch (e) { actx = null; }
+  }
+
+  function tone(f, start, dur, vol) {
+    if (!actx || !soundOn) return;
+    const o = actx.createOscillator();
+    const g = actx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, start);
+    g.gain.setValueAtTime(0.0001, start);
+    g.gain.exponentialRampToValueAtTime(vol, start + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    o.connect(g).connect(master);
+    o.start(start);
+    o.stop(start + dur + 0.05);
+  }
+
+  // A soft two-note chime, a different pair for each new shape.
+  function morphSound(sh) {
+    if (!actx || !soundOn) return;
+    const t = actx.currentTime + 0.01;
+    const base = ROOT + 12 + [0, 2, 4, 7][TYPES.indexOf(sh.type)];
+    tone(freq(base), t, 0.5, 0.35);
+    tone(freq(base + 5), t + 0.11, 0.6, 0.3);
+  }
+
+  let lastSoftNote = 0;
+  function softNote(x) {
+    if (!actx || !soundOn) return;
+    const now = actx.currentTime;
+    if (now - lastSoftNote < 0.12) return;
+    lastSoftNote = now;
+    const i = Math.max(0, Math.min(PENTA.length - 1, Math.floor((x / W) * PENTA.length)));
+    tone(freq(ROOT + PENTA[i]), now + 0.005, 0.5, 0.16);
+  }
+
+  // ---------- Helpers ----------
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const easeOutBack = t => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+  function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  function mix(a, b, t) {
+    const A = hexToRgb(a), B = hexToRgb(b);
+    return 'rgb(' + A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',') + ')';
+  }
+  function pickDifferent(list, avoid) {
+    let v;
+    do { v = list[Math.floor(Math.random() * list.length)]; } while (list.length > 1 && v === avoid);
+    return v;
+  }
+
+  // ---------- Layout ----------
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    const tall = H >= W;
+    const cols = tall ? 1 : 2;
+    const rows = tall ? 2 : 1;
+    const cw = W / cols, ch = H / rows;
+    const r = Math.min(cw, ch) * 0.37;
+    const newSlots = [];
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) newSlots.push({ x: cw * (col + 0.5), y: ch * (row + 0.5), r });
+    }
+    const rebuild = newSlots.length !== slots.length;
+    slots = newSlots;
+    if (rebuild) {
+      shapes = [];
+      slots.forEach((s, i) => shapes.push(makeShape(i)));
+    } else {
+      shapes.forEach(sh => {
+        sh.r = slots[sh.slot].r;
+        sh.x = clamp(sh.x, 0, W); sh.y = clamp(sh.y, 0, H);
+        sh.tx = sh.x; sh.ty = sh.y;
+      });
+    }
+  }
+
+  function makeShape(slotIndex) {
+    const s = slots[slotIndex];
+    const used = shapes.map(o => o.color);
+    let color;
+    do { color = pickDifferent(COLORS); } while (used.includes(color));
+    const now = performance.now();
+    return {
+      slot: slotIndex,
+      type: TYPES[slotIndex % TYPES.length],
+      color,
+      prevType: null, prevColor: null, morphAt: -1e9,
+      r: s.r,
+      x: s.x, y: s.y, tx: s.x, ty: s.y,   // drawn position and where it's heading
+      grabbers: new Set(), offX: 0, offY: 0,
+      phase: Math.random() * Math.PI * 2,
+      blinkAt: now + 1500 + Math.random() * 3000,
+      wiggleAt: 0,
+      lift: 0, // 0 resting, 1 held
+    };
+  }
+
+  function morph(sh) {
+    const now = performance.now();
+    if (now - sh.morphAt < MORPH_COOLDOWN) return;
+    sh.prevType = sh.type;
+    sh.prevColor = sh.color;
+    sh.type = pickDifferent(TYPES, sh.type);
+    const others = shapes.filter(o => o !== sh).map(o => o.color);
+    let c;
+    do { c = pickDifferent(COLORS, sh.color); } while (others.includes(c));
+    sh.color = c;
+    sh.morphAt = now;
+    morphSound(sh);
+  }
+
+  // ---------- Input ----------
+  // Every finger is a "contact". A contact that lands on a shape changes it and holds onto it;
+  // all contacts holding a shape drag it together (their middle point leads), so a whole hand works.
+  const contacts = new Map(); // key -> { x, y, extra, shape }
+  let lastTouchEventAt = 0;
+
+  function isUiTarget(t) { return t && t.closest && t.closest('#grown, #panel'); }
+
+  function firstTouch() {
+    if (started) return;
+    started = true;
+    hint.classList.add('gone');
+    requestWakeLock();
+  }
+
+  function shapeAt(x, y, extra) {
+    let best = null, bestD = Infinity;
+    for (const sh of shapes) {
+      const d = Math.hypot(x - sh.x, y - sh.y);
+      if (d < sh.r * 1.12 + extra && d < bestD) { best = sh; bestD = d; }
+    }
+    return best;
+  }
+
+  function centroid(sh) {
+    let sx = 0, sy = 0, n = 0;
+    for (const k of sh.grabbers) { const c = contacts.get(k); if (c) { sx += c.x; sy += c.y; n++; } }
+    return n ? { x: sx / n, y: sy / n } : null;
+  }
+
+  // Keep the shape where it is when fingers join or leave, so it never jumps.
+  function regrip(sh) {
+    const c = centroid(sh);
+    if (c) { sh.offX = sh.tx - c.x; sh.offY = sh.ty - c.y; }
+  }
+
+  function contactDown(key, x, y, extra) {
+    firstTouch();
+    lastActivity = performance.now();
+    lastTouch = { x, y };
+    const sh = shapeAt(x, y, extra);
+    contacts.set(key, { x, y, extra, shape: sh });
+    if (sh) {
+      morph(sh);
+      sh.grabbers.add(key);
+      regrip(sh);
+    } else {
+      ripple(x, y);
+      softNote(x);
+    }
+  }
+
+  function contactMove(key, x, y, extra) {
+    const c = contacts.get(key);
+    if (!c) { contactDown(key, x, y, extra); return; } // start was never delivered
+    c.x = x; c.y = y;
+    lastActivity = performance.now();
+    lastTouch = { x, y };
+    if (c.shape) {
+      const m = centroid(c.shape);
+      if (m) {
+        c.shape.tx = clamp(m.x + c.shape.offX, 0, W);
+        c.shape.ty = clamp(m.y + c.shape.offY, 0, H);
+      }
+    }
+  }
+
+  function contactUp(key, x, y, extra) {
+    const c = contacts.get(key);
+    if (!c) { // only heard about this finger when it lifted: treat it as a slap
+      const sh = shapeAt(x, y, extra);
+      if (sh) morph(sh); else { ripple(x, y); softNote(x); }
+      firstTouch();
+      return;
+    }
+    contacts.delete(key);
+    if (c.shape) { c.shape.grabbers.delete(key); regrip(c.shape); }
+  }
+
+  function touchPoint(t, rect) {
+    return {
+      key: 't' + t.identifier,
+      x: t.clientX - rect.left,
+      y: t.clientY - rect.top,
+      extra: Math.max(t.radiusX || 0, t.radiusY || 0, 14), // a palm reports a big radius
+    };
+  }
+
+  function wake() {
+    unlockAudio();
+    if (panel.hidden === false) closePanel();
+  }
+
+  function onTouch(e) {
+    if (isUiTarget(e.target)) return;
+    e.preventDefault();
+    lastTouchEventAt = performance.now();
+    wake();
+    const rect = canvas.getBoundingClientRect();
+    for (const t of Array.from(e.changedTouches)) {
+      const p = touchPoint(t, rect);
+      if (e.type === 'touchstart') contactDown(p.key, p.x, p.y, p.extra);
+      else if (e.type === 'touchmove') contactMove(p.key, p.x, p.y, p.extra);
+      else contactUp(p.key, p.x, p.y, p.extra);
+    }
+    // fingers that are down but whose start we never received
+    for (const t of Array.from(e.touches)) {
+      const p = touchPoint(t, rect);
+      if (!contacts.has(p.key)) contactDown(p.key, p.x, p.y, p.extra);
+    }
+    if (e.touches.length === 0) releaseAll('t');
+  }
+
+  function releaseAll(prefix) {
+    for (const [k, c] of contacts) {
+      if (!k.startsWith(prefix)) continue;
+      contacts.delete(k);
+      if (c.shape) { c.shape.grabbers.delete(k); regrip(c.shape); }
+    }
+  }
+
+  // Pointer events handle mouse and pen. Fingers go through touch events only: browsers send the
+  // pointer copy of a touch first, and counting both would leave a ghost finger holding the shape.
+  const hasTouchEvents = 'ontouchstart' in window;
+  function onPointer(e) {
+    if (isUiTarget(e.target)) return;
+    if (e.pointerType === 'touch' && (hasTouchEvents || performance.now() - lastTouchEventAt < 600)) return;
+    const key = 'p' + e.pointerId;
+    if (e.type === 'pointermove' && !contacts.has(key)) return; // hovering mouse
+    wake();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const extra = Math.max((e.width || 0) / 2, (e.height || 0) / 2, 14);
+    if (e.type === 'pointerdown') contactDown(key, x, y, extra);
+    else if (e.type === 'pointermove') contactMove(key, x, y, extra);
+    else contactUp(key, x, y, extra);
+  }
+
+  ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(type =>
+    document.addEventListener(type, onTouch, { passive: false })
+  );
+  ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach(type =>
+    document.addEventListener(type, onPointer)
+  );
+  ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu'].forEach(type =>
+    document.addEventListener(type, e => { if (!isUiTarget(e.target)) e.preventDefault(); }, { passive: false })
+  );
+
+  // ---------- Gentle feedback for empty-space taps ----------
+  function ripple(x, y) {
+    const base = Math.min(W, H);
+    ripples.push({ x, y, r: base * 0.02, grow: base * 0.22, color: pickDifferent(COLORS).fill, life: 1 });
+  }
+
+  // ---------- Drawing ----------
+  function rrectPath(x, y, w, h, r) {
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function starPath(R, inner, points = 5) {
+    for (let i = 0; i < points * 2; i++) {
+      const rad = i % 2 === 0 ? R : inner;
+      const a = -Math.PI / 2 + (i * Math.PI) / points;
+      const px = Math.cos(a) * rad, py = Math.sin(a) * rad;
+      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  function bodyPath(type, r) {
+    ctx.beginPath();
+    if (type === 'circle') ctx.arc(0, 0, r, 0, Math.PI * 2);
+    else if (type === 'square') rrectPath(-r * 0.9, -r * 0.9, r * 1.8, r * 1.8, r * 0.42);
+    else if (type === 'star') starPath(r * 1.02, r * 0.56);
+    else if (type === 'heart') {
+      ctx.moveTo(0, r * 0.98);
+      ctx.bezierCurveTo(-r * 1.45, r * 0.05, -r * 1.0, -r * 1.05, 0, -r * 0.45);
+      ctx.bezierCurveTo(r * 1.0, -r * 1.05, r * 1.45, r * 0.05, 0, r * 0.98);
+      ctx.closePath();
+    }
+  }
+
+  function drawShape(sh, now, dt) {
+    const held = sh.grabbers.size > 0;
+    const r = sh.r;
+
+    // follow the hand smoothly; bob gently when nobody is holding it
+    const follow = 1 - Math.pow(0.0005, dt);
+    sh.x += (sh.tx - sh.x) * follow;
+    sh.y += (sh.ty - sh.y) * follow;
+    sh.lift += ((held ? 1 : 0) - sh.lift) * Math.min(1, dt * 12);
+    const k = reduceMotion ? 0.2 : 1;
+    const tt = now / 1000 + sh.phase;
+    const bob = 1 - sh.lift;
+    const px = sh.x + Math.sin(tt * 0.7) * r * 0.06 * k * bob;
+    const py = sh.y + Math.sin(tt * 1.3) * r * 0.05 * k * bob - sh.lift * r * 0.06;
+
+    // morph: squish down a little in the old look, then spring back up as the new shape
+    let type = sh.type, fill = sh.color.fill, shade = sh.color.shade;
+    let scale = 1 + sh.lift * 0.06, sx = 1, sy = 1, rot = 0;
+    const mt = (now - sh.morphAt) / MORPH_MS;
+    const morphing = mt >= 0 && mt < 1 && sh.prevType;
+    if (morphing) {
+      const ct = clamp(mt * 1.4, 0, 1);
+      fill = mix(sh.prevColor.fill, sh.color.fill, ct);
+      shade = mix(sh.prevColor.shade, sh.color.shade, ct);
+      if (mt < 0.4) {
+        type = sh.prevType;
+        const q = mt / 0.4;
+        sx = 1 + q * 0.14; sy = 1 - q * 0.16;
+      } else {
+        const q = (mt - 0.4) / 0.6;
+        const s = 0.86 + 0.14 * easeOutBack(q);
+        sx = s * (1 + (1 - q) * 0.14); sy = s * (1 - (1 - q) * 0.16) + 0.0;
+      }
+    } else if (!held && !reduceMotion) {
+      const breathe = Math.sin(now / 520 + sh.phase) * 0.03;
+      sx = 1 + breathe; sy = 1 - breathe;
+      if (sh.wiggleAt && now - sh.wiggleAt > 0 && now - sh.wiggleAt < 700) {
+        const w = (now - sh.wiggleAt) / 700;
+        rot = Math.sin(w * Math.PI * 4) * 0.1 * (1 - w);
+      }
+    }
+
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(rot);
+    ctx.scale(scale * sx, scale * sy);
+
+    bodyPath(type, r);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (type === 'star') { // round the tips
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = r * 0.2;
+      ctx.strokeStyle = fill;
+      ctx.stroke();
+    }
+    ctx.save();
+    bodyPath(type, r);
+    ctx.clip();
+    const g = ctx.createLinearGradient(0, -r, 0, r * 1.1);
+    g.addColorStop(0, 'rgba(255,255,255,0.22)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0)');
+    g.addColorStop(1, shade);
+    ctx.fillStyle = g;
+    ctx.fillRect(-r * 1.6, -r * 1.6, r * 3.2, r * 3.2);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(type === 'heart' ? -r * 0.55 : -r * 0.42, type === 'heart' ? -r * 0.42 : -r * 0.5, r * 0.16, r * 0.09, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawFace(sh, type, r, now, held || morphing, px, py);
+    ctx.restore();
+  }
+
+  function drawFace(sh, type, r, now, happy, px, py) {
+    const fs = type === 'star' ? 0.62 : type === 'heart' ? 0.78 : 1;
+    const fy = type === 'heart' ? -r * 0.08 : type === 'star' ? r * 0.06 : 0;
+    const R = r * fs;
+    ctx.save();
+    ctx.translate(0, fy);
+
+    ctx.fillStyle = 'rgba(255,90,140,0.35)';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(s * R * 0.52, R * 0.16, R * 0.13, R * 0.09, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const eyeY = -R * 0.12, eyeX = R * 0.3, eyeR = R * 0.17;
+    const blinking = now > sh.blinkAt && now < sh.blinkAt + 140;
+    if (now > sh.blinkAt + 140) sh.blinkAt = now + 2000 + Math.random() * 3500;
+
+    ctx.strokeStyle = FACE_INK;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = R * 0.075;
+
+    if (happy) {
+      // giggling: curved happy eyes and a big grin
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(s * eyeX, eyeY + eyeR * 0.35, eyeR * 0.7, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      }
+      ctx.fillStyle = FACE_INK;
+      ctx.beginPath();
+      ctx.arc(0, R * 0.12, R * 0.24, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ff6b8b';
+      ctx.beginPath();
+      ctx.ellipse(0, R * 0.27, R * 0.12, R * 0.06, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // eyes that follow the last touch
+      const dx = lastTouch.x - px, dy = lastTouch.y - py;
+      const d = Math.hypot(dx, dy) || 1;
+      const look = started ? Math.min(1, d / (r * 2)) : 0;
+      const ox = (dx / d) * eyeR * 0.4 * look, oy = (dy / d) * eyeR * 0.4 * look;
+      for (const s of [-1, 1]) {
+        if (blinking) {
+          ctx.beginPath();
+          ctx.moveTo(s * eyeX - eyeR * 0.75, eyeY);
+          ctx.quadraticCurveTo(s * eyeX, eyeY + eyeR * 0.5, s * eyeX + eyeR * 0.75, eyeY);
+          ctx.stroke();
+          continue;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(s * eyeX, eyeY, eyeR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = FACE_INK;
+        ctx.beginPath();
+        ctx.arc(s * eyeX + ox, eyeY + oy, eyeR * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(s * eyeX + ox - eyeR * 0.18, eyeY + oy - eyeR * 0.2, eyeR * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(0, R * 0.12, R * 0.22, Math.PI * 0.15, Math.PI * 0.85);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---------- Loop ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+
+    ctx.fillStyle = '#121a33';
+    ctx.fillRect(0, 0, W, H);
+    for (const sh of shapes) { // soft glow that travels with each shape
+      const g = ctx.createRadialGradient(sh.x, sh.y, sh.r * 0.2, sh.x, sh.y, sh.r * 1.9);
+      g.addColorStop(0, 'rgba(60,80,160,0.35)');
+      g.addColorStop(1, 'rgba(60,80,160,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(sh.x - sh.r * 2, sh.y - sh.r * 2, sh.r * 4, sh.r * 4);
+    }
+
+    // invite play if nobody has touched for a while
+    if (now - lastActivity > 6000) {
+      lastActivity = now;
+      shapes.forEach((sh, i) => { sh.wiggleAt = now + i * 250; });
+    }
+
+    for (const rp of ripples) {
+      rp.life -= dt * 1.4;
+      rp.r += rp.grow * dt * 1.4;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, rp.life) * 0.5;
+      ctx.strokeStyle = rp.color;
+      ctx.lineWidth = Math.min(W, H) * 0.012 * Math.max(0.3, rp.life);
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ripples = ripples.filter(rp => rp.life > 0);
+
+    // held shapes draw on top
+    // soft floor shadows first, so they never land on top of another shape
+    for (const sh of shapes) {
+      ctx.save();
+      ctx.globalAlpha = 0.25 - sh.lift * 0.08;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.ellipse(sh.x, sh.y + sh.r * (1.12 + sh.lift * 0.08), sh.r * 0.75, sh.r * 0.13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    const order = shapes.slice().sort((a, b) => a.lift - b.lift);
+    for (const sh of order) drawShape(sh, now, dt);
+
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Wake lock ----------
+  let wakeLock = null;
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch (e) { wakeLock = null; }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && started) requestWakeLock(); });
+
+  // ---------- Grown-up menu (press and hold so babies don't open it) ----------
+  const grown = document.getElementById('grown');
+  const ring = document.getElementById('holdRing');
+  const panel = document.getElementById('panel');
+  const fsBtn = document.getElementById('fsBtn');
+  const soundBtn = document.getElementById('soundBtn');
+  const HOLD_MS = 2000, CIRC = 125.7;
+  let holdStart = 0, holdRaf = 0, panelTimer = 0;
+
+  function holdTick() {
+    const t = Math.min(1, (performance.now() - holdStart) / HOLD_MS);
+    ring.setAttribute('stroke-dashoffset', String(CIRC * (1 - t)));
+    if (t >= 1) { cancelHold(); openPanel(); return; }
+    holdRaf = requestAnimationFrame(holdTick);
+  }
+  function startHold(e) { e.preventDefault(); holdStart = performance.now(); cancelAnimationFrame(holdRaf); holdRaf = requestAnimationFrame(holdTick); }
+  function cancelHold() { cancelAnimationFrame(holdRaf); ring.setAttribute('stroke-dashoffset', String(CIRC)); }
+  grown.addEventListener('pointerdown', startHold);
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => grown.addEventListener(t, cancelHold));
+  grown.addEventListener('contextmenu', e => e.preventDefault());
+  grown.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPanel(); } });
+
+  function openPanel() {
+    panel.hidden = false;
+    clearTimeout(panelTimer);
+    panelTimer = setTimeout(closePanel, 10000);
+    updateFsLabel();
+  }
+  function closePanel() { panel.hidden = true; clearTimeout(panelTimer); }
+
+  function updateFsLabel() {
+    const fsAvailable = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+    fsBtn.hidden = !fsAvailable;
+    fsBtn.textContent = (document.fullscreenElement || document.webkitFullscreenElement) ? 'Leave full screen' : 'Go full screen';
+  }
+  fsBtn.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else {
+        const el = document.documentElement;
+        await (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+      }
+    } catch (e) { fsBtn.textContent = 'Full screen not available here'; return; }
+    closePanel();
+  });
+  soundBtn.addEventListener('click', () => {
+    soundOn = !soundOn;
+    soundBtn.textContent = 'Sound: ' + (soundOn ? 'on' : 'off');
+    unlockAudio();
+  });
+  document.getElementById('closeBtn').addEventListener('click', closePanel);
+
+  window.addEventListener('resize', resize);
+  resize();
+  requestAnimationFrame(frame);
+
+  // Offline support once installed. Skipped where it can't work (opened as a file, or inside a frame).
+  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:' && window.self === window.top) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
+})();
+</script>
+</body>
+</html>
